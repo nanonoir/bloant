@@ -322,6 +322,35 @@ if (Test-Path $CodexRepo) {
 $SkillsRepo = Join-Path $RepoRoot 'skills'
 Copy-Tree $SkillsRepo $SkillsTarget
 
+# Link selected shared skills into ~/.claude/skills via NTFS Junction (single source of truth, no file duplication)
+$ClaudeLinkedSkills = @('sentry-cli')
+foreach ($skillName in $ClaudeLinkedSkills) {
+    $skillSource = Join-Path $SkillsTarget $skillName
+    $claudeLink = Join-Path $ClaudeTarget "skills\$skillName"
+    if (Test-Path (Join-Path $SkillsRepo $skillName)) {
+        if ($DryRun) {
+            Write-Host "[DryRun] junction $claudeLink -> $skillSource"
+        } else {
+            Ensure-Dir (Join-Path $ClaudeTarget 'skills')
+            $needsLink = $true
+            if (Test-Path $claudeLink) {
+                $existingItem = Get-Item $claudeLink -Force
+                $existingTarget = if ($existingItem.Target) { @($existingItem.Target)[0] } else { $null }
+                if ($existingItem.LinkType -eq 'Junction' -and $existingTarget -eq $skillSource) {
+                    $needsLink = $false
+                } elseif ($existingItem.LinkType -eq 'Junction' -or $existingItem.LinkType -eq 'SymbolicLink') {
+                    $existingItem.Delete()
+                } else {
+                    Remove-Item -Path $claudeLink -Recurse -Force
+                }
+            }
+            if ($needsLink) {
+                New-Item -ItemType Junction -Path $claudeLink -Target $skillSource | Out-Null
+            }
+        }
+    }
+}
+
 # 7. Optional dependency install
 if ($InstallDeps -and -not $DryRun) {
     Write-Host "Installing OpenCode root dependencies..."
