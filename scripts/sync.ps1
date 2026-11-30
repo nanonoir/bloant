@@ -67,6 +67,129 @@ function Expand-Template([string]$SourceFile, [string]$DestFile) {
     }
 }
 
+function Ensure-UserPathEntry([string]$Dir) {
+    $normalizedTarget = $Dir.Trim().TrimEnd('\', '/')
+    if (-not $normalizedTarget) { return }
+
+    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+    $entries = @()
+    if ($userPath) {
+        $entries = @($userPath -split ';' | Where-Object { $_.Trim() })
+    }
+    $alreadyInUserPath = $false
+    foreach ($entry in $entries) {
+        if ($entry.Trim().TrimEnd('\', '/').Equals($normalizedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+            $alreadyInUserPath = $true
+            break
+        }
+    }
+
+    if (-not $alreadyInUserPath) {
+        if ($DryRun) {
+            Write-Host "[DryRun] add $Dir to User PATH"
+        } else {
+            $updatedUserPath = if ($entries.Count -gt 0) { ($entries + $Dir) -join ';' } else { $Dir }
+            [Environment]::SetEnvironmentVariable('Path', $updatedUserPath, 'User')
+            Write-Host "Added $Dir to User PATH."
+        }
+    }
+
+    if (-not $DryRun) {
+        $sessionEntries = @($env:PATH -split ';' | Where-Object { $_.Trim() })
+        $inSessionPath = $false
+        foreach ($entry in $sessionEntries) {
+            if ($entry.Trim().TrimEnd('\', '/').Equals($normalizedTarget, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $inSessionPath = $true
+                break
+            }
+        }
+        if (-not $inSessionPath) {
+            $env:PATH = "$Dir;$env:PATH"
+        }
+    }
+}
+
+function Ensure-CloudflareCli {
+    $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
+    if (-not $npmCmd) {
+        Write-Warning "npm was not found on PATH; skipping Cloudflare CLI (cf) install. Install a supported Node.js LTS/active release and run 'npm install --global cf'."
+        return
+    }
+
+    $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
+    if ($nodeCmd) {
+        $rawNodeVer = (& node --version 2>$null | Select-Object -First 1)
+        if ($rawNodeVer -and $rawNodeVer.Trim() -match '^v(\d+\.\d+\.\d+)') {
+            $nodeVer = [version]$Matches[1]
+            $isSupportedNode = (
+                ($nodeVer.Major -eq 22 -and $nodeVer -ge [version]'22.23.0') -or
+                ($nodeVer.Major -eq 24 -and $nodeVer -ge [version]'24.22.0') -or
+                ($nodeVer.Major -eq 26 -and $nodeVer -ge [version]'26.12.0') -or
+                ($nodeVer.Major -gt 26)
+            )
+            if (-not $isSupportedNode) {
+                Write-Warning "Detected Node.js $rawNodeVer. Cloudflare CLI (cf) requires Node.js ^22.23.0 || ^24.22.0 || ^26.12.0 (Bun is not supported)."
+            }
+        }
+    }
+
+    $npmPrefix = $null
+    try {
+        $rawPrefix = (& npm prefix -g 2>$null | Select-Object -First 1)
+        if ($rawPrefix) { $npmPrefix = $rawPrefix.Trim() }
+    } catch {}
+    if (-not $npmPrefix) {
+        $npmPrefix = Join-Path $env:APPDATA 'npm'
+    }
+
+    $cfPkgJson = Join-Path $npmPrefix 'node_modules\cf\package.json'
+    $cfShim = Join-Path $npmPrefix 'cloudflare.cmd'
+    $isNpmInstalled = (Test-Path $cfPkgJson) -and (Test-Path $cfShim)
+    $existingCloudflareCmd = Get-Command cloudflare -ErrorAction SilentlyContinue
+
+    if ($isNpmInstalled -or $existingCloudflareCmd) {
+        $installedVersion = 'installed'
+        $installSource = if ($isNpmInstalled) { $npmPrefix } else { Split-Path -Parent $existingCloudflareCmd.Source }
+        if ($isNpmInstalled) {
+            try {
+                $pkg = Get-Content $cfPkgJson -Raw -Encoding UTF8 | ConvertFrom-Json
+                if ($pkg.version) { $installedVersion = "v$($pkg.version)" }
+            } catch {}
+        } else {
+            try {
+                $rawVer = (& $existingCloudflareCmd.Source --version 2>$null | Select-Object -First 1)
+                if ($rawVer) { $installedVersion = "v$($rawVer.Trim().TrimStart('v'))" }
+            } catch {}
+        }
+        $prefix = if ($DryRun) { '[DryRun] ' } else { '' }
+        Write-Host "${prefix}Cloudflare CLI (cf $installedVersion) already installed ($installSource); skipping. Run 'npm install --global cf@latest' to update."
+    } elseif ($DryRun) {
+        Write-Host "[DryRun] install global Cloudflare CLI: npm install --global cf"
+    } else {
+        Write-Host "Installing global Cloudflare CLI (cf)..."
+        & npm install --global cf
+        if ($LASTEXITCODE -ne 0) {
+            throw "npm install --global cf failed (exit code $LASTEXITCODE)"
+        }
+    }
+
+    if ($isNpmInstalled -or -not $existingCloudflareCmd) {
+        Ensure-UserPathEntry $npmPrefix
+    }
+
+    if (-not $DryRun) {
+        $resolvedCf = Get-Command cf -ErrorAction SilentlyContinue
+        $resolvedCloudflare = Get-Command cloudflare -ErrorAction SilentlyContinue
+        if ($resolvedCf -and $resolvedCf.Source -and $resolvedCloudflare -and $resolvedCloudflare.Source) {
+            $resolvedCfDir = (Split-Path -Parent $resolvedCf.Source).TrimEnd('\', '/')
+            $resolvedCloudflareDir = (Split-Path -Parent $resolvedCloudflare.Source).TrimEnd('\', '/')
+            if (-not $resolvedCfDir.Equals($resolvedCloudflareDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                Write-Warning "Another 'cf' executable ($($resolvedCf.Source)) precedes '$resolvedCloudflareDir' on PATH. Use 'cloudflare' or adjust PATH order to invoke Cloudflare CLI via 'cf'."
+            }
+        }
+    }
+}
+
 Write-Host "Deploying bloant harnesses..."
 Write-Host "  OpenCode -> $OpenCodeTarget"
 Write-Host "  Pi       -> $PiTarget"
@@ -323,7 +446,7 @@ $SkillsRepo = Join-Path $RepoRoot 'skills'
 Copy-Tree $SkillsRepo $SkillsTarget
 
 # Link selected shared skills into ~/.claude/skills via NTFS Junction (single source of truth, no file duplication)
-$ClaudeLinkedSkills = @('sentry-cli')
+$ClaudeLinkedSkills = @('sentry-cli', 'cf-cli')
 foreach ($skillName in $ClaudeLinkedSkills) {
     $skillSource = Join-Path $SkillsTarget $skillName
     $claudeLink = Join-Path $ClaudeTarget "skills\$skillName"
@@ -352,10 +475,19 @@ foreach ($skillName in $ClaudeLinkedSkills) {
 }
 
 # 7. Optional dependency install
-if ($InstallDeps -and -not $DryRun) {
-    Write-Host "Installing OpenCode root dependencies..."
-    Push-Location $OpenCodeTarget
-    try { npm install } finally { Pop-Location }
+if ($InstallDeps) {
+    if ($DryRun) {
+        Write-Host "[DryRun] npm install in $OpenCodeTarget"
+    } else {
+        Write-Host "Installing OpenCode root dependencies..."
+        Push-Location $OpenCodeTarget
+        try {
+            npm install
+            if ($LASTEXITCODE -ne 0) { throw "npm install failed in $OpenCodeTarget (exit code $LASTEXITCODE)" }
+        } finally { Pop-Location }
+    }
+
+    Ensure-CloudflareCli
 }
 
 Write-Host "Done. Existing secrets, auth files, and sessions were not modified."

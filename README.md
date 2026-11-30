@@ -56,9 +56,9 @@ All five harnesses share the same role contracts (`explorer`, `specs-writer`, `d
 | [`agy/`](./agy) | `~/.gemini/config` & `~/.gemini/antigravity-cli` | Plugin-free Antigravity CLI harness: unified `AGENTS.md` with exact-model `swarm` routing, 8 subagents + `teacher`, `/init` skill, `skills.json`, `mcp_config.json`, `permissions.json` (`allow`/`ask`/`deny` guardrails mirrored from OpenCode), and OpenCode-style `statusline.mjs` (AGY 5h/7d quota bars) |
 | [`claude/`](./claude) | `~/.claude` & `~/.claude.json` (`mcpServers`) | Claude Code harness: unified `CLAUDE.md` (deduplicated with OpenCode), 9 native subagents (`haiku`/`sonnet`/`opus` at `medium` effort), `/init-harness` skill, 4 MCP servers merged non-destructively, `settings.json` defaults, and OpenCode-style `statusline.mjs` |
 | [`codex/`](./codex) | `~/.codex` | Codex CLI harness: `AGENTS.md`, `config.toml` (`gpt-6.2-sol` low orchestrator, `multi_agent = true`, 4 MCP servers with env-based auth), 9 TOML subagent configs (`gpt-6.2-sol` / `gpt-6-luna` / `gpt-6.1-terra` at `medium` effort), and `/init-harness` skill |
-| [`skills/`](./skills) | `~/.agents/skills` | 31 shared, on-demand skills loaded across OpenCode, Pi, AGY, and Codex (with `sentry-cli` linked into `~/.claude/skills` via NTFS Junction) |
-| [`docs/`](./docs) | — | Operational guides (including [`docs/sentry-cli.md`](./docs/sentry-cli.md)) |
-| [`scripts/sync.ps1`](./scripts/sync.ps1) | — | Idempotent Windows deployment script with `-DryRun` and `-InstallDeps` |
+| [`skills/`](./skills) | `~/.agents/skills` | 32 shared, on-demand skills loaded across OpenCode, Pi, AGY, and Codex (with `sentry-cli` and `cf-cli` linked into `~/.claude/skills` via NTFS Junction) |
+| [`docs/`](./docs) | — | Operational guides ([`docs/sentry-cli.md`](./docs/sentry-cli.md), [`docs/cf-cli.md`](./docs/cf-cli.md)) |
+| [`scripts/sync.ps1`](./scripts/sync.ps1) | — | Idempotent Windows deployment script with `-DryRun` and `-InstallDeps` (including global `cf` CLI setup) |
 
 ```text
 bloant/
@@ -136,12 +136,13 @@ What `sync.ps1` does automatically:
 1. Resolves machine-specific placeholders (`{{OPENCODE_CONFIG_DIR}}`, `{{NPM_GLOBAL_BIN_DIR}}`, `{{SKILLS_DIR}}`, and `{{GITHUB_PERSONAL_ACCESS_TOKEN}}`).
 2. Copies OpenCode, Pi, Antigravity CLI, Claude Code, Codex CLI, and shared skills into their standard user directories.
 3. Enables the custom `statusline.mjs` in `~/.gemini/antigravity-cli/settings.json` and `~/.claude/settings.json`, and merges Claude `mcpServers` into `~/.claude.json` without touching auth or session state.
-4. Preserves local `deviceId`, secrets, auth files, caches, and session history.
+4. With `-InstallDeps`, installs OpenCode root dependencies and idempotently installs the global Cloudflare CLI (`cf` / `cloudflare`) on your User `PATH`.
+5. Preserves local `deviceId`, secrets, auth files, caches, and session history.
 
 ---
 
 ## Environment & Security
 
 - **GitHub MCP:** set `GITHUB_PERSONAL_ACCESS_TOKEN` in your environment before running `sync.ps1`.
-- **Optional CLI / MCP prerequisites:** Node.js `>= 20`, `git`, `codegraph`, `npx` (`@playwright/mcp`), `rg`, `fd`, `claude`, `sentry` ([setup guide](./docs/sentry-cli.md)).
+- **Optional CLI / MCP prerequisites:** Node.js `>= 20` (`^22.23.0 || ^24.22.0 || ^26.12.0` for `cf`), `git`, `codegraph`, `npx` (`@playwright/mcp`), `rg`, `fd`, `claude`, `sentry` ([setup guide](./docs/sentry-cli.md)), `cf` ([setup guide](./docs/cf-cli.md)).
 - **Never committed (ignored via [`.gitignore`](./.gitignore)):** `service.json`, `auth.json`, `mcp-auth.json`, `account.json`, `antigravity-accounts*`, `antigravity-auth-vault/`, `antigravity-bridge/`, `sessions/`, `missions/`, `opencode.db`, caches, and `node_modules/`.
