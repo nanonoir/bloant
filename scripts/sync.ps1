@@ -109,6 +109,31 @@ function Ensure-UserPathEntry([string]$Dir) {
     }
 }
 
+function Ensure-UserEnvVar([string]$Name, [string]$Value) {
+    $current = [Environment]::GetEnvironmentVariable($Name, 'User')
+    if (-not [string]::Equals($current, $Value, [System.StringComparison]::Ordinal)) {
+        if ($DryRun) {
+            Write-Host "[DryRun] set User env $Name=$Value"
+        } else {
+            [Environment]::SetEnvironmentVariable($Name, $Value, 'User')
+            Write-Host "Set User env $Name=$Value."
+        }
+    }
+
+    if (-not $DryRun) {
+        [Environment]::SetEnvironmentVariable($Name, $Value, 'Process')
+    }
+}
+
+function Normalize-LinkTarget([string]$Path) {
+    if (-not $Path) { return '' }
+    $normalized = $Path.Trim()
+    if ($normalized.StartsWith('\\?\')) {
+        $normalized = $normalized.Substring(4)
+    }
+    return ($normalized -replace '/', '\').TrimEnd('\')
+}
+
 function Ensure-CloudflareCli {
     $npmCmd = Get-Command npm -ErrorAction SilentlyContinue
     if (-not $npmCmd) {
@@ -365,7 +390,7 @@ if (Test-Path $ClaudeRepo) {
     $claudeSlDst = Join-Path $ClaudeTarget 'statusline.mjs'
     if (Test-Path $claudeSettingsSrc) {
         if ($DryRun) {
-            Write-Host "[DryRun] merge settings.json + statusLine -> $claudeSettingsDst"
+            Write-Host "[DryRun] merge settings.json (model/effort/modelSettings/permissions) + statusLine -> $claudeSettingsDst"
         } else {
             Ensure-Dir $ClaudeTarget
             $defaults = Get-Content $claudeSettingsSrc -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -373,7 +398,42 @@ if (Test-Path $ClaudeRepo) {
                 try { Get-Content $claudeSettingsDst -Raw -Encoding UTF8 | ConvertFrom-Json } catch { [pscustomobject]@{} }
             } else { [pscustomobject]@{} }
             foreach ($prop in $defaults.PSObject.Properties) {
-                $existing | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
+                if ($prop.Name -eq 'permissions' -and $prop.Value) {
+                    if (-not $existing.PSObject.Properties['permissions'] -or -not ($existing.permissions -is [pscustomobject])) {
+                        $existing | Add-Member -NotePropertyName 'permissions' -NotePropertyValue ([pscustomobject]@{}) -Force
+                    }
+                    foreach ($bucket in @('allow', 'ask', 'deny')) {
+                        if ($prop.Value.PSObject.Properties[$bucket] -and $prop.Value.$bucket) {
+                            $existingList = @()
+                            if ($existing.permissions.PSObject.Properties[$bucket] -and $existing.permissions.$bucket) {
+                                $existingList = @($existing.permissions.$bucket)
+                            }
+                            $mergedList = @($existingList)
+                            foreach ($rule in @($prop.Value.$bucket)) {
+                                if ($mergedList -cnotcontains $rule) {
+                                    $mergedList += $rule
+                                }
+                            }
+                            $existing.permissions | Add-Member -NotePropertyName $bucket -NotePropertyValue $mergedList -Force
+                        }
+                    }
+                } elseif ($prop.Name -eq 'modelSettings' -and $prop.Value) {
+                    if (-not $existing.PSObject.Properties['modelSettings'] -or -not ($existing.modelSettings -is [pscustomobject])) {
+                        $existing | Add-Member -NotePropertyName 'modelSettings' -NotePropertyValue ([pscustomobject]@{}) -Force
+                    }
+                    foreach ($modelProp in $prop.Value.PSObject.Properties) {
+                        $existingModelEntry = if ($existing.modelSettings.PSObject.Properties[$modelProp.Name]) { $existing.modelSettings.$($modelProp.Name) } else { $null }
+                        if (($existingModelEntry -is [pscustomobject]) -and ($modelProp.Value -is [pscustomobject])) {
+                            foreach ($subProp in $modelProp.Value.PSObject.Properties) {
+                                $existingModelEntry | Add-Member -NotePropertyName $subProp.Name -NotePropertyValue $subProp.Value -Force
+                            }
+                        } else {
+                            $existing.modelSettings | Add-Member -NotePropertyName $modelProp.Name -NotePropertyValue $modelProp.Value -Force
+                        }
+                    }
+                } else {
+                    $existing | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value -Force
+                }
             }
             if (Test-Path $claudeSlDst) {
                 $slCfg = [pscustomobject]@{
@@ -441,34 +501,88 @@ if (Test-Path $CodexRepo) {
     }
 }
 
-# 6. Skills (shared ~/.agents/skills; Claude keeps only claude/skills/init-harness to avoid duplicate skill catalogs in OpenCode)
+# 6. Skills (shared ~/.agents/skills; all shared skills linked into ~/.claude/skills via NTFS Junctions; OPENCODE_DISABLE_CLAUDE_CODE_SKILLS=1 prevents duplicate catalogs in OpenCode)
 $SkillsRepo = Join-Path $RepoRoot 'skills'
 Copy-Tree $SkillsRepo $SkillsTarget
+Ensure-UserEnvVar 'OPENCODE_DISABLE_CLAUDE_CODE_SKILLS' '1'
 
-# Link selected shared skills into ~/.claude/skills via NTFS Junction (single source of truth, no file duplication)
-$ClaudeLinkedSkills = @('sentry-cli', 'cf-cli')
-foreach ($skillName in $ClaudeLinkedSkills) {
-    $skillSource = Join-Path $SkillsTarget $skillName
-    $claudeLink = Join-Path $ClaudeTarget "skills\$skillName"
-    if (Test-Path (Join-Path $SkillsRepo $skillName)) {
+# Dynamically link all shared skills into ~/.claude/skills via NTFS Junction (single source of truth, no file duplication)
+$claudeNativeSkills = @{}
+$claudeSkillsRepo = Join-Path $ClaudeRepo 'skills'
+if (Test-Path -LiteralPath $claudeSkillsRepo) {
+    foreach ($nativeDir in @(Get-ChildItem -LiteralPath $claudeSkillsRepo -Directory)) {
+        $claudeNativeSkills[$nativeDir.Name.ToLowerInvariant()] = $true
+    }
+}
+
+$sharedSkillNames = @{}
+$claudeSkillsTarget = Join-Path $ClaudeTarget 'skills'
+$normalizedSkillsTarget = Normalize-LinkTarget $SkillsTarget
+
+if (Test-Path -LiteralPath $SkillsRepo) {
+    foreach ($skillDir in @(Get-ChildItem -LiteralPath $SkillsRepo -Directory)) {
+        $skillName = $skillDir.Name
+        $nameKey = $skillName.ToLowerInvariant()
+        if ($claudeNativeSkills.ContainsKey($nameKey)) {
+            Write-Warning "Skipping Claude junction for shared skill '$skillName' because it collides with native claude/skills/$skillName."
+            continue
+        }
+
+        $sharedSkillNames[$nameKey] = $true
+        $skillSource = Join-Path $SkillsTarget $skillName
+        $normalizedSkillSource = Normalize-LinkTarget $skillSource
+        $claudeLink = Join-Path $claudeSkillsTarget $skillName
+
+        $existingItem = Get-Item -LiteralPath $claudeLink -Force -ErrorAction SilentlyContinue
         if ($DryRun) {
-            Write-Host "[DryRun] junction $claudeLink -> $skillSource"
-        } else {
-            Ensure-Dir (Join-Path $ClaudeTarget 'skills')
-            $needsLink = $true
-            if (Test-Path $claudeLink) {
-                $existingItem = Get-Item $claudeLink -Force
-                $existingTarget = if ($existingItem.Target) { @($existingItem.Target)[0] } else { $null }
-                if ($existingItem.LinkType -eq 'Junction' -and $existingTarget -eq $skillSource) {
-                    $needsLink = $false
-                } elseif ($existingItem.LinkType -eq 'Junction' -or $existingItem.LinkType -eq 'SymbolicLink') {
-                    $existingItem.Delete()
+            if ($existingItem) {
+                $rawTarget = if ($existingItem.Target) { @($existingItem.Target)[0] } else { $null }
+                $existingTarget = Normalize-LinkTarget $rawTarget
+                if ($existingItem.LinkType -eq 'Junction' -and $existingTarget.Equals($normalizedSkillSource, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    Write-Host "[DryRun] junction $claudeLink -> $skillSource"
                 } else {
-                    Remove-Item -Path $claudeLink -Recurse -Force
+                    Write-Host "[DryRun] replace existing item at $claudeLink with junction -> $skillSource"
                 }
+            } else {
+                Write-Host "[DryRun] junction $claudeLink -> $skillSource"
             }
-            if ($needsLink) {
-                New-Item -ItemType Junction -Path $claudeLink -Target $skillSource | Out-Null
+            continue
+        }
+
+        Ensure-Dir $claudeSkillsTarget
+        $needsLink = $true
+        if ($existingItem) {
+            $rawTarget = if ($existingItem.Target) { @($existingItem.Target)[0] } else { $null }
+            $existingTarget = Normalize-LinkTarget $rawTarget
+            if ($existingItem.LinkType -eq 'Junction' -and $existingTarget.Equals($normalizedSkillSource, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $needsLink = $false
+            } elseif ($existingItem.LinkType -eq 'Junction' -or $existingItem.LinkType -eq 'SymbolicLink') {
+                $existingItem.Delete()
+            } else {
+                Remove-Item -LiteralPath $claudeLink -Recurse -Force
+            }
+        }
+        if ($needsLink) {
+            New-Item -ItemType Junction -Path $claudeLink -Target $skillSource | Out-Null
+        }
+    }
+}
+
+# Safely prune orphan junctions in ~/.claude/skills that strictly target ~/.agents/skills\<name>
+if (Test-Path -LiteralPath $claudeSkillsTarget) {
+    $skillsTargetPrefix = $normalizedSkillsTarget + '\'
+    foreach ($item in @(Get-ChildItem -LiteralPath $claudeSkillsTarget -Force)) {
+        if ($item.LinkType -eq 'Junction') {
+            $rawTarget = if ($item.Target) { @($item.Target)[0] } else { $null }
+            $itemTarget = Normalize-LinkTarget $rawTarget
+            $nameKey = $item.Name.ToLowerInvariant()
+            $pointsToSharedSkills = $itemTarget.StartsWith($skillsTargetPrefix, [System.StringComparison]::OrdinalIgnoreCase)
+            if ($pointsToSharedSkills -and -not $sharedSkillNames.ContainsKey($nameKey) -and -not $claudeNativeSkills.ContainsKey($nameKey)) {
+                if ($DryRun) {
+                    Write-Host "[DryRun] remove orphan junction $($item.FullName) -> $itemTarget"
+                } else {
+                    $item.Delete()
+                }
             }
         }
     }

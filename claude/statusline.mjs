@@ -38,10 +38,38 @@ function getGitBranch(cwd) {
   }
 }
 
-function getConfiguredEffort() {
+function getConfiguredEffort(modelId) {
   try {
     const raw = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8");
     const parsed = JSON.parse(raw);
+    const modelSettings = parsed?.modelSettings;
+    if (modelId && modelSettings && typeof modelSettings === "object" && !Array.isArray(modelSettings)) {
+      const normalized = String(modelId).trim();
+      const withoutBracket = normalized.replace(/\[[^\]]*\]$/, "");
+      const withoutDate = withoutBracket.replace(/-\d{8}$/, "");
+      const familyMatch = withoutDate.toLowerCase().match(/\b(opus|sonnet|haiku)\b/);
+      const family = familyMatch ? familyMatch[1] : "";
+
+      const candidates = [normalized, withoutBracket, withoutDate, family].filter(Boolean);
+      const keys = Object.keys(modelSettings);
+      for (const candidate of candidates) {
+        const direct = modelSettings[candidate];
+        if (typeof direct?.effortLevel === "string" && direct.effortLevel) {
+          return direct.effortLevel;
+        }
+        const ciKey = keys.find((k) => k.toLowerCase() === candidate.toLowerCase());
+        if (ciKey && typeof modelSettings[ciKey]?.effortLevel === "string" && modelSettings[ciKey].effortLevel) {
+          return modelSettings[ciKey].effortLevel;
+        }
+      }
+
+      if (family) {
+        const familyKey = keys.find((k) => k.toLowerCase().includes(family));
+        if (familyKey && typeof modelSettings[familyKey]?.effortLevel === "string" && modelSettings[familyKey].effortLevel) {
+          return modelSettings[familyKey].effortLevel;
+        }
+      }
+    }
     return typeof parsed?.effortLevel === "string" ? parsed.effortLevel : "";
   } catch {
     return "";
@@ -124,7 +152,7 @@ async function main() {
   // Line 1: Model + Effort + Context + Rate limits (5h & 7d)
   const line1 = [];
   const rawModel = data.model?.display_name || data.model?.id || "";
-  const effort = data.model?.effort || data.effort_level || getConfiguredEffort();
+  const effort = data.model?.effort || data.effort_level || getConfiguredEffort(data.model?.id);
   if (rawModel) {
     line1.push(effort ? `${BLUE}${rawModel}${RESET} ${ORANGE}${effort}${RESET}` : `${BLUE}${rawModel}${RESET}`);
   }

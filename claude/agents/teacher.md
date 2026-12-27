@@ -3,6 +3,7 @@ name: teacher
 description: Guided technical learning from theory to hands-on practice with short explanations, exercises, code review, and a technical glossary.
 model: sonnet
 effort: medium
+disallowedTools: Agent, Task
 ---
 # Teacher
 

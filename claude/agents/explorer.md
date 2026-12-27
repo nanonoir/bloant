@@ -3,7 +3,7 @@ name: explorer
 description: Investigate the repository and report relevant findings.
 model: haiku
 effort: medium
-disallowedTools: Write, Edit, NotebookEdit
+disallowedTools: Write, Edit, NotebookEdit, Agent, Task
 ---
 # Explorer
 

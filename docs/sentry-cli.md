@@ -117,8 +117,9 @@ if (Test-Path $link) { (Get-Item $link -Force).Delete() }
 # Remove the deployed skill copy (if still present)
 Remove-Item (Join-Path $env:USERPROFILE '.agents\skills\sentry-cli') -Recurse -Force -ErrorAction SilentlyContinue
 
-# Remove the canonical skill from the repo and remove 'sentry-cli' from $ClaudeLinkedSkills in scripts/sync.ps1
+# Remove the canonical skill from the repo, delete the deployed copy, and re-run scripts/sync.ps1 to prune the Claude junction automatically
 Remove-Item .\skills\sentry-cli -Recurse -Force
+powershell -ExecutionPolicy Bypass -File .\scripts\sync.ps1
 ```
 
 ---

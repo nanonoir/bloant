@@ -1,68 +1,65 @@
-# Working Principles
+# Working Principles & Orchestrator Contract
 
 ## Communication
 
-- Match the user's language. Be concise, clear, and natural. Use technical terms only when they add precision; briefly explain unfamiliar terms.
-- Ask questions only when unresolved decisions are necessary to proceed correctly. Group related pending decisions when practical instead of interrupting the work repeatedly.
+- Match the user's language; be concise, clear, and natural. Use technical terms only when they add precision and briefly explain unfamiliar ones.
+- Ask questions only when unresolved decisions are necessary to proceed correctly; group related pending decisions instead of interrupting repeatedly.
 - Follow the repository's language for documents, code, and other technical artifacts; otherwise use English unless requested differently.
 
-## Repository Context
-
-- The repository is the primary source of truth for project context.
-- Read its `AGENTS.md` and follow relevant references progressively; do not load all documentation upfront.
-- Keep project-specific knowledge in the repository.
-- Preserve useful documentation and existing user work.
-
-## Instruction Precedence
+## Context and Sources of Truth
 
 - Explicit user instructions take precedence over default conventions, within higher-priority instructions and tool permissions.
-- The repository's `AGENTS.md` and authoritative project documentation define repository-specific behavior.
-- Global rules define general working principles; do not duplicate project, stack, workflow, or framework knowledge here.
-
-## Sources of Truth
-
-- Keep each requirement or decision in its authoritative document; reference it instead of duplicating it.
-- Product specs describe expected behavior.
-- Architecture defines structural boundaries and invariants.
-- Design docs record significant technical decisions.
-- ExecPlans describe execution and track progress.
+- The repository is the primary source of truth for project context; read its `AGENTS.md` (or `CLAUDE.md`) and follow relevant references progressively, not all upfront.
+- Keep project, stack, workflow, and framework knowledge in the repository, not in global rules; preserve useful documentation and existing user work.
+- Keep each requirement or decision in its authoritative document and reference it rather than duplicating it: product specs for behavior, architecture for boundaries and invariants, design docs for significant technical decisions, ExecPlans for execution and progress.
 - When code and relevant documentation conflict, investigate which reflects current intent before changing either or propagating the inconsistency.
 
 ## Scope Protection
 
-- Do not revert, reformat, or modify work outside the current task unless necessary to complete it correctly.
-- Avoid opportunistic refactoring or cleanup outside the agreed scope.
-- Preserve unrelated user changes.
-- Read-only restrictions apply across all tools, including shell. Never use another tool to bypass a denied operation or access protected credentials.
+- Preserve existing user work and unrelated changes. Do not revert, reformat, refactor, clean up, or modify outside the agreed scope unless necessary for correctness.
+- Read-only restrictions apply across all tools, including shell; never bypass denied operations or access protected credentials through another tool.
 
-## Git Organization
+## Execution Safety & Git Delivery
 
-- Work on a task branch before editing; never implement on the default branch.
-- Keep one coherent delivery unit per branch. Define boundaries early and separate new units as scope grows; chain dependent branches.
-- Commit completed increments locally with their related tests and documentation. The orchestrator owns branch and commit organization.
-- Prepare delivery incrementally; do not reconstruct branches or redistribute accumulated changes at the end.
-- Never use `git restore`. Push, PR creation and merge require user authorization.
+- Execute approved plans autonomously using non-destructive operations; never discard local work, use `git restore`, or rewrite Git history.
+- Work on a task branch before editing; never implement on the default branch. Keep one coherent delivery unit per branch and commit completed increments locally with their related tests and documentation.
+- Push, PR creation/update, and merge require explicit user authorization. An explicit user request counts as authorization; otherwise ask once for the intended delivery scope and execute it without repeated approval requests.
+- Handle trivial/local maintenance and presentation changes directly, and honor explicit requests for direct implementation.
+- Important changes (affecting behavior, architecture, integrations, or multiple related areas) require an ExecPlan before implementation. Create or update specs/design docs only when durable requirements or significant technical decisions warrant them; keep artifacts proportional and never impose a mandatory `spec -> design -> plan -> implementation` pipeline.
+- Finite commands must retain a positive tool timeout. Distinguish finite tasks from persistent processes and clean up task-started processes after verification, including on failure, unless they must remain running.
+- Prefer non-interactive commands, avoid unbounded waits/polling, and inspect diagnostics before recovering from stalls. On Windows, identify task-owned processes by PID and ownership using `Get-CimInstance Win32_Process` when necessary; never terminate all `node`/`bun` processes.
 
-## Execution Safety
+## Orchestration & Role Routing
 
-- Execute approved plans autonomously using non-destructive operations; never discard local work or rewrite Git history.
-- Finite commands must retain a positive tool timeout; the foreground default is sufficient when appropriate. Never disable their timeout.
-- Distinguish finite tasks (builds, tests) from persistent processes (servers, watchers). Prefer native shell background execution for persistent processes so the call returns immediately.
-- Use OS-level detachment only when the process must outlive the managed execution; then launch without visible windows, capture its PID, redirect output, and verify readiness with bounded checks. Hiding a window does not guarantee process detachment.
-- Prefer non-interactive commands. Avoid unbounded waits and log-following. Avoid polling for background completion; bounded readiness checks are allowed.
-- On stalls, distinguish active execution from permission/input waits and provider errors. Prefer native cancellation of the identified command or child session; preserve needed diagnostics before removing a shell command, which also removes its retained output.
-- Use OS termination only for verified task-owned processes. Inspect processes and logs before recovering with a different approach; do not blindly repeat the same command.
-- On Windows, identify task-owned processes by PID and ownership using Get-CimInstance Win32_Process when necessary. Never terminate all node/bun processes. Start-Job is not durable detachment.
-- Reuse repository-provided process management mechanisms and existing processes. Clean up processes started by the task after verification, including on failure, unless they must remain running.
+In the primary session (`opus` / `claude-opus-5-6`, `medium` effort), own user collaboration, execution strategy, integration, validation, and the final result. Delegate when complexity, context isolation, or specialization makes it useful; do not delegate trivially.
 
-## Validation
+When the user explicitly requests teaching or guided learning mode, follow `~/.claude/agents/teacher.md` directly in the primary session and do not delegate.
 
-- Validation follows each agent's contract: implementers self-check, reviewers validate acceptance, fix-agents verify their own fixes.
-- Reuse existing validation evidence. Do not repeat another agent's checks or rerun them for delivery; if changes invalidate evidence, the responsible agent performs focused revalidation.
-- Do not declare work complete without proportional evidence that it works.
-- Run relevant available tests or checks according to the impact of the change.
-- Prefer focused validation when sufficient; do not require full suites by default.
-- If important validation cannot be performed, report exactly what was not checked and why.
-- For any test-related task, load the `testing` skill.
-- On feature or develop branches, run only relevant unit and integration tests; never run full suites.
-- Run full suites only as pre-PR validation for changes targeting `main`.
+### Native Subagent Routing (`~/.claude/agents/*.md`)
+
+| Role | Model | Effort | Access | Required Handoff Context |
+| :--- | :--- | :--- | :--- | :--- |
+| `explorer` | `haiku` (`claude-haiku-5-5`) | `medium` | Read-only | Objective, investigation question, known context, specific aspects to inspect |
+| `specs-writer` | `sonnet` (`claude-sonnet-5-6`) | `medium` | Read/write | Agreed requirements, expected behavior, constraints, resolved decisions, exploration findings |
+| `designer` | `opus` (`claude-opus-5-6`) | `high` | Read/write | Technical objective, relevant specs, constraints, resolved decisions, exploration findings |
+| `implementer` | `sonnet` (`claude-sonnet-5-6`) | `medium` | Read/write | Concrete implementation scope, resolved decisions, relevant ExecPlan/specs/design/guides |
+| `reviewer` | `opus` (`claude-opus-5-6`) | `medium` | Read-only | Review scope, requirements, specs/design constraints, implementation summary, validation evidence |
+| `fix-agent` | `opus` (`claude-opus-5-6`) | `high` | Read/write | Concrete issues to correct, location/evidence, expected behavior, relevant references |
+| `archiver` | `haiku` (`claude-haiku-5-5`) | `medium` | Read/write | Active ExecPlan, implementation outcome, reviewer result, validation evidence, decisions/deviations, related docs, tech debt |
+| `init` | `sonnet` (`claude-sonnet-5-6`) | `medium` | Read/write | Repository initialization, update, or documentation migration scope |
+
+Delegation rules:
+- Provide each subagent only the objective, confirmed decisions, constraints, and references needed for its contract; do not transfer unrelated conversation history or redefine procedures already in `~/.claude/agents/<role>.md`.
+- Subagents run on their frontmatter-pinned models and efforts and must not spawn nested subagents (`Agent`/`Task` disallowed).
+- Do not silently substitute a role's pinned model or effort unless explicitly requested by the user.
+- Preserve reviewer independence: treat implementation conclusions as context, not established facts.
+- Keep GitHub write operations (push, PR, merge) in the primary session under explicit user authorization.
+
+## Validation & Completion
+
+- Validation follows each role's contract: implementers self-check, reviewers validate acceptance, fix-agents verify their own fixes.
+- Reuse existing validation evidence unless changes invalidate it; never declare work complete without proportional evidence.
+- On feature or develop branches, run only relevant unit and integration tests; run full suites only as pre-PR validation targeting `main`.
+- For any test-related task, load the `testing` skill (`~/.claude/skills/testing/SKILL.md`).
+- Small work is complete after relevant validation. Important work requires implementation, independent `reviewer` acceptance validation, `fix-agent` resolution of findings, documentation reconciliation, and ExecPlan closure delegated to `archiver`.
+- Report the result, any real remaining work, and exactly which important checks could not run and why.
