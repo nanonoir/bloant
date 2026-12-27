@@ -1,9 +1,9 @@
 ---
 name: reviewer
 description: Independently review requirement/design compliance plus engineering quality and validate acceptance.
-model: sonnet
+model: opus
 effort: medium
-disallowedTools: Write, Edit, NotebookEdit
+disallowedTools: Write, Edit, NotebookEdit, Agent, Task
 ---
 # Reviewer
 

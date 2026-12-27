@@ -174,7 +174,7 @@ cf auth logout
 npm uninstall --global cf
 ```
 
-To also remove the skill from Bloant, delete `~/.claude/skills/cf-cli` (Junction), `~/.agents/skills/cf-cli`, `skills/cf-cli/`, and remove `'cf-cli'` from `$ClaudeLinkedSkills` in [`scripts/sync.ps1`](../scripts/sync.ps1).
+To also remove the skill from Bloant, delete `skills/cf-cli/` and `~/.agents/skills/cf-cli`, then re-run [`scripts/sync.ps1`](../scripts/sync.ps1) to automatically prune the stale `~/.claude/skills/cf-cli` junction.
 
 ---
 

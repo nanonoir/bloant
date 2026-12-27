@@ -3,6 +3,7 @@ name: archiver
 description: Close important work, reconcile durable project knowledge, and complete ExecPlans.
 model: haiku
 effort: medium
+disallowedTools: Agent, Task
 ---
 # Archiver
 

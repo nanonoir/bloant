@@ -3,6 +3,7 @@ name: init
 description: Initialize, update, or migrate a repository's documentation harness.
 model: sonnet
 effort: medium
+disallowedTools: Agent, Task
 ---
 # Init
 

@@ -3,6 +3,7 @@ name: implementer
 description: Implement concrete delegated changes with focused self-checks.
 model: sonnet
 effort: medium
+disallowedTools: Agent, Task
 ---
 # Implementer
 

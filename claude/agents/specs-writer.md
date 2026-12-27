@@ -1,8 +1,9 @@
 ---
 name: specs-writer
 description: Create and maintain canonical product specifications from agreed requirements.
-model: opus
+model: sonnet
 effort: medium
+disallowedTools: Agent, Task
 ---
 # Specs Writer
 

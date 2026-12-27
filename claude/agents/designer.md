@@ -2,7 +2,8 @@
 name: designer
 description: Resolve and document significant technical design decisions.
 model: opus
-effort: medium
+effort: high
+disallowedTools: Agent, Task
 ---
 # Designer
 

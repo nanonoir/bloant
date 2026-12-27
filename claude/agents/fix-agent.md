@@ -1,8 +1,9 @@
 ---
 name: fix-agent
 description: Apply focused and validated corrections to concrete identified issues.
-model: sonnet
-effort: medium
+model: opus
+effort: high
+disallowedTools: Agent, Task
 ---
 # Fix Agent
 
