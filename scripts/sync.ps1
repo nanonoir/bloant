@@ -568,7 +568,8 @@ if (Test-Path -LiteralPath $SkillsRepo) {
     }
 }
 
-# Safely prune orphan junctions in ~/.claude/skills that strictly target ~/.agents/skills\<name>
+# Safely prune dangling junctions in ~/.claude/skills that strictly target a missing path under ~/.agents/skills\<name>
+# (Preserves valid third-party junctions pointing to existing non-bloant skills in ~/.agents/skills, e.g. Orca skills)
 if (Test-Path -LiteralPath $claudeSkillsTarget) {
     $skillsTargetPrefix = $normalizedSkillsTarget + '\'
     foreach ($item in @(Get-ChildItem -LiteralPath $claudeSkillsTarget -Force)) {
@@ -577,9 +578,10 @@ if (Test-Path -LiteralPath $claudeSkillsTarget) {
             $itemTarget = Normalize-LinkTarget $rawTarget
             $nameKey = $item.Name.ToLowerInvariant()
             $pointsToSharedSkills = $itemTarget.StartsWith($skillsTargetPrefix, [System.StringComparison]::OrdinalIgnoreCase)
-            if ($pointsToSharedSkills -and -not $sharedSkillNames.ContainsKey($nameKey) -and -not $claudeNativeSkills.ContainsKey($nameKey)) {
+            $targetExists = ($itemTarget -and (Test-Path -LiteralPath $itemTarget))
+            if ($pointsToSharedSkills -and -not $targetExists -and -not $sharedSkillNames.ContainsKey($nameKey) -and -not $claudeNativeSkills.ContainsKey($nameKey)) {
                 if ($DryRun) {
-                    Write-Host "[DryRun] remove orphan junction $($item.FullName) -> $itemTarget"
+                    Write-Host "[DryRun] remove dangling junction $($item.FullName) -> $itemTarget"
                 } else {
                     $item.Delete()
                 }
